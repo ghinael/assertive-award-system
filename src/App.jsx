@@ -406,28 +406,135 @@ export default function App() {
 
   const submitAll = async () => {
     setLoading(true);
+
     try {
-      for (const ratee of assignment) {
-        const scoreObj = {};
-        (allPersonalScores[ratee.name] || []).forEach((s, i) => { scoreObj[i] = s; });
-        await supabase.from("submissions").insert({ month: currentMonth, rater: raterName, ratee: ratee.name, room: ratee.division, personal_scores: scoreObj });
+      if (currentMonth !== getCurrentMonth()) {
+        throw new Error(
+          "Bulan penilaian sudah berganti. Refresh halaman untuk memulai bulan baru."
+        );
       }
-      const { data: existingDiv } = await supabase.from("division_scores").select("id").eq("month", currentMonth).eq("rater", raterName).limit(1);
-      if (!existingDiv || existingDiv.length === 0) {
+
+      // Ambil assignment terbaru sebelum menyimpan.
+      const { data: rows, error: assignmentError } = await supabase
+        .from("monthly_assignments")
+        .select("assignments")
+        .eq("month", currentMonth);
+
+      if (assignmentError) throw assignmentError;
+
+      if (!rows || rows.length !== 1) {
+         throw new Error(
+          "Assignment bulan ini tidak dapat dipastikan. Hubungi admin."
+        );
+      }
+
+      const latestNames = rows[0].assignments?.[raterName];
+      const formNames = assignment.map(person => person.name);
+
+      const sameAssignment =
+        Array.isArray(latestNames) &&
+        latestNames.length === 4 &&
+        formNames.length === 4 &&
+        [...latestNames].sort().join("|") === [...formNames].sort().join("|");
+
+      if (!sameAssignment) {
+        throw new Error(
+          "Assignment sudah berubah. Refresh halaman agar daftar terbaru muncul."
+        );
+      }
+
+      // Periksa apakah ada penilaian personal yang sudah masuk.
+      const { data: existingPersonal, error: checkPersonalError } = await supabase
+        .from("submissions")
+        .select("ratee")
+        .eq("month", currentMonth)
+        .eq("rater", raterName);
+
+      if (checkPersonalError) throw checkPersonalError;
+
+      const existingNames = existingPersonal.map(row => row.ratee);
+
+      // Jika ada data sebagian atau tidak cocok, minta admin memeriksa.
+      if (existingNames.length > 0) {
+        const alreadyComplete =
+          existingNames.length === 4 &&
+          [...existingNames].sort().join("|") === [...latestNames].sort().join("|");
+
+        if (!alreadyComplete) {
+          throw new Error(
+            "Ada penilaian personal yang sudah tersimpan sebagian atau berbeda. Hubungi admin dan jangan hapus progres dulu."
+          );
+        }
+      } else {
+        // Kirim empat penilaian personal dalam satu permintaan.
+        const personalRows = assignment.map(ratee => {
+          const scoreObj = {};
+
+          (allPersonalScores[ratee.name] || []).forEach((score, i) => {
+            scoreObj[i] = score;
+          });
+
+          return {
+            month: currentMonth,
+            rater: raterName,
+            ratee: ratee.name,
+            room: ratee.division,
+            personal_scores: scoreObj,
+          };
+        });
+
+        const { error: personalError } = await supabase
+          .from("submissions")
+          .insert(personalRows);
+
+        if (personalError) throw personalError;
+      }
+
+      // Cek penilaian divisi yang mungkin sudah tersimpan.
+      const { data: existingDiv, error: checkDivError } = await supabase
+        .from("division_scores")
+        .select("id")
+        .eq("month", currentMonth)
+        .eq("rater", raterName)
+        .limit(1);
+
+      if (checkDivError) throw checkDivError;
+
+      if (existingDiv.length === 0) {
         const divObj = {};
+
         Object.entries(divisionScores).forEach(([div, scores]) => {
           const scoreObj = {};
-          scores.forEach((s, i) => { scoreObj[i] = s; });
+          scores.forEach((score, i) => {
+            scoreObj[i] = score;
+          });
           divObj[div] = scoreObj;
         });
-        await supabase.from("division_scores").insert({ month: currentMonth, rater: raterName, rater_division: raterInfo?.division || "", division_scores: divObj });
+
+        const { error: divError } = await supabase
+          .from("division_scores")
+          .insert({
+            month: currentMonth,
+            rater: raterName,
+            rater_division: raterInfo?.division || "",
+            division_scores: divObj,
+          });
+
+        if (divError) throw divError;
       }
+
       setDone(true);
       localStorage.removeItem(STORAGE_KEY);
-    } catch (e) { alert("Error: " + e.message); }
-    setLoading(false);
+    } catch (error) {
+      alert(
+        "Penilaian belum selesai dikirim. Progres masih tersimpan. " +
+        "Coba klik Kirim lagi atau hubungi admin.\n\n" +
+        error.message
+      );
+    } finally {
+      setLoading(false);
+    }
   };
-
   const resetForm = () => {
     setStep(0); setRaterName(""); setAssignment([]);
     setCurrentRateeIdx(0); setCurrentDivIdx(0);
