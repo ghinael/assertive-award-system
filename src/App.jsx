@@ -291,9 +291,40 @@ export default function App() {
   }, []);
 
   const getAssignmentFor = (name) => {
-    const source = lockedAssignments || generateAssignments(currentMonth);
-    return (source[name] || []).map(n => TEAM.find(p => p.name === n)).filter(Boolean);
+    if (!lockedAssignments) return [];
+
+    return (lockedAssignments[name] || [])
+      .map(n => TEAM.find(p => p.name === n))
+      .filter(Boolean);
   };
+
+  // Periksa progres yang tersimpan dengan assignment terbaru dari Supabase.
+  useEffect(() => {
+    if (!hydrated || !lockedAssignments || step === 0 || !raterName) return;
+
+    const latestNames = lockedAssignments[raterName];
+    const savedNames = assignment.map(person => person.name);
+
+    const sameAssignment =
+      Array.isArray(latestNames) &&
+      latestNames.length === 4 &&
+      savedNames.length === 4 &&
+      [...latestNames].sort().join("|") === [...savedNames].sort().join("|");
+
+    if (!sameAssignment) {
+      alert(
+        "Assignment kamu sudah berubah. Penilaian yang belum dikirim perlu diisi ulang dengan daftar terbaru."
+      );
+
+      localStorage.removeItem(STORAGE_KEY);
+      setStep(0);
+      setAssignment([]);
+      setCurrentRateeIdx(0);
+      setCurrentDivIdx(0);
+      setAllPersonalScores({});
+      setDivisionScores({});
+    }
+  }, [hydrated, lockedAssignments, step, raterName, assignment]);
 
   // Preview assignment di step 0
   const previewAssignment = raterName ? getAssignmentFor(raterName) : [];
@@ -606,7 +637,7 @@ export default function App() {
                   </div>
                 )}
 
-                <button disabled={!raterName || alreadySubmitted} onClick={startForm} style={{
+                <button disabled={!raterName || alreadySubmitted || previewAssignment.length !== 4} onClick={startForm} style={{
                   width: "100%", padding: "15px", borderRadius: 14, border: "none",
                   background: (!raterName || alreadySubmitted) ? T.borderLight : T.gradBtn,
                   color: (!raterName || alreadySubmitted) ? T.textMuted : "#fff",
